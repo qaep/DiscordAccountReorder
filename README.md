@@ -8,6 +8,10 @@ This plugin is for [DiscordPhoenixPatcher](https://github.com/Vendicated/Discord
 | :---: | :---: |
 | ![Hover preview](assets/preview-hover.png) | ![Drag preview](assets/preview-drag.png) |
 
+### 1-Click GUI Patcher (`patcher/patcher.cmd`)
+
+![GUI Patcher](assets/preview-patcher.png)
+
 ## Features
 
 - **Unlimited Accounts Patcher (> 5 accounts)**: Removes the 5-account limit both in the **Manage Accounts** UI (`MULTI_ACCOUNT_MAX_ACCOUNTS_ERROR`) **and** in the persistent `accounts.json` save path (`accounts.split_off(5)`), so all 6+ accounts stay saved after closing and reopening Discord.
