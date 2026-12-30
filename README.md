@@ -1,50 +1,58 @@
-# Discord Phoenix — Account Reorder & Unlimited Accounts
+# Discord Phoenix — Unlimited Accounts (> 5) & Account Reorder (`⋮⋮`)
 
 This plugin is for [DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) (Discord Phoenix — the native Rust/GPUI desktop client, Windows x64).
 
+## Preview
+
+| Hover on `⋮⋮` handle | Fluid 60 FPS Drag & Drop |
+| :---: | :---: |
+| ![Hover preview](assets/preview-hover.png) | ![Drag preview](assets/preview-drag.png) |
+
 ## Features
 
-- **Unlimited accounts**: Removes the hardcoded 5-account limit (`MULTI_ACCOUNT_MAX_ACCOUNTS_ERROR`) in **Manage Accounts**.
-- **Drag & drop account reordering (`⋮⋮`)**: Adds native-styled 6-dot grip handles (`#ABACB2`, matching `...`) to the right of every account row in **Manage Accounts**.
-- **60 FPS fluid animation**: Grabbing a `⋮⋮` handle smoothly lifts the row with a soft shadow while surrounding rows glide out of the way in real time, preserving the list's `8px` rounded corners.
-- **Persistent order**: Saves your custom order (including the active account's position) to `%APPDATA%\DiscordPhoenix\account_order.json` and syncs `%APPDATA%\DiscordPhoenix\accounts.json`.
-
-## Supported Build
-
-- **Discord Phoenix `2.0.102043` (Windows x64)** — built with [DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher).
-- Because RVAs are build-specific, other builds require updating the 5 RVAs at the top of `src/version_proxy.cpp` and the 4 file offsets in `scripts/patch.py`.
+- **Unlimited Accounts Patcher (> 5 accounts)**: Removes the 5-account limit both in the **Manage Accounts** UI (`MULTI_ACCOUNT_MAX_ACCOUNTS_ERROR`) **and** in the persistent `accounts.json` save path (`accounts.split_off(5)`), so all 6+ accounts stay saved after closing and reopening Discord.
+- **Drag & Drop Account Reorder (`⋮⋮`)**: Adds native-styled 6-dot grip handles (`#ABACB2`, matching `...`) to the right of every account row in **Manage Accounts** with a smooth 60 FPS floating-card animation and preserved `8px` rounded corners.
+- **Persistent Custom Order**: Saves your custom order (including the active account's position) in `%APPDATA%\DiscordPhoenix\account_order.json` and syncs `%APPDATA%\DiscordPhoenix\accounts.json`.
+- **1-Click GUI Patcher (`patcher/patcher.cmd`) — Zero Hardcoded Offsets**:
+  - Opens a clean dark-mode GUI with a Windows File Explorer picker to select `DiscordDevelopment.exe`.
+  - Automatically resolves **all** patch offsets and hook RVAs dynamically via PE header parsing and byte-pattern / string-xref scanning (survives Discord Phoenix updates).
+  - **100% source-only**: compiles `vers1on.dll` locally from `src/` on the fly (with clear error reporting if MinGW `g++` is missing), and creates an automatic `.bak` backup with 1-click restore.
 
 ## Project Structure
 
 ```text
 DiscordAccountReorder/
+├── assets/
+│   ├── preview-hover.png   # Blurred preview (hover state)
+│   └── preview-drag.png    # Blurred preview (fluid drag state)
+├── patcher/
+│   ├── patcher.cmd         # 1-click launcher for the GUI patcher
+│   └── patcher_gui.py      # Discord-themed Tkinter GUI + dynamic PE/signature scanner
 ├── src/
-│   ├── version_proxy.cpp   # vers1on.dll: x64 hooks + 60 FPS layered drag-and-drop overlay
+│   ├── version_proxy.cpp   # vers1on.dll source (dynamic RVAs via phoenix_hooks.ini + 60 FPS overlay)
 │   └── version.def         # PE export forwarders to System32\version.dll
 ├── scripts/
-│   ├── build.ps1           # Compiles vers1on.dll (MinGW-w64 g++)
-│   └── patch.py            # Applies binary patches to DiscordDevelopment.exe and installs vers1on.dll
+│   └── build.ps1           # Optional standalone build script for vers1on.dll
 ├── LICENSE
 └── README.md
 ```
 
-## Build & Install
+## Quick Start
 
 ### Prerequisites
-- [DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) desktop build (`discord-phoenix-2.0.102043-win-x64`)
-- MinGW-w64 (`g++` with C++20 support)
-- Python 3.10+
+- A Discord Phoenix Windows x64 build created with [DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher)
+- **Python 3.10+** (includes `tkinter` by default on Windows)
+- **MinGW-w64 `g++`** (for compiling `vers1on.dll` from `src/` — e.g. via [MSYS2](https://www.msys2.org/): `pacman -S mingw-w64-x86_64-gcc`)
 
-### Steps
-1. Build `vers1on.dll`:
-   ```powershell
-   .\scripts\build.ps1
-   ```
-2. Close Discord Phoenix if running, then patch `DiscordDevelopment.exe` and copy `vers1on.dll`:
-   ```powershell
-   python .\scripts\patch.py "C:\path\to\discord-phoenix-2.0.102043-win-x64\DiscordDevelopment.exe"
-   ```
-3. Launch `DiscordDevelopment.exe` and open **Switch Accounts → Manage Accounts**.
+### Install
+1. Clone or download this repository.
+2. Close Discord Phoenix if it is running.
+3. Double-click **`patcher/patcher.cmd`**.
+4. Click **Browse...** and select your `DiscordDevelopment.exe`.
+5. Choose the patches you want (**Unlimited Accounts** and/or **Account Reorder**) and click **Patch Discord**.
+6. Launch `DiscordDevelopment.exe` and open **Switch Accounts → Manage Accounts**.
+
+*(You can revert everything at any time by clicking **Restore Backup** in the GUI.)*
 
 ## License
 

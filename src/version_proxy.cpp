@@ -14,12 +14,15 @@
 
 namespace {
 
-// RVAs for DiscordDevelopment.exe build 2.0.102043 (preferred base 0x140000000)
-constexpr uintptr_t RVA_RENDER           = 0x0870703B; // MultiAccountsList::render (19-byte prologue)
-constexpr uintptr_t RVA_PX               = 0x087925D6; // Div::px(Length)           (14-byte prologue)
-constexpr uintptr_t RVA_PX_CARD_RET      = 0x0870856C; // Exact return addr of account-card px(16.0)
-constexpr uintptr_t RVA_DIV_STYLE        = 0x08810D20; // Div::style_mut(&mut Div)
-constexpr uintptr_t RVA_MODAL_DROP       = 0x00AAA160; // ManageAccounts modal drop (18-byte prologue)
+// Default RVAs (Discord Phoenix 2.0.102043 win-x64); overridden dynamically by phoenix_hooks.ini written by patcher
+uintptr_t g_rva_render      = 0x0870703B;
+uintptr_t g_rva_px          = 0x087925D6;
+uintptr_t g_rva_px_card_ret = 0x0870856C;
+uintptr_t g_rva_div_style   = 0x08810D20;
+uintptr_t g_rva_modal_drop  = 0x00AAA160;
+size_t    g_len_render      = 19;
+size_t    g_len_px          = 14;
+size_t    g_len_drop        = 18;
 
 // Rust Vec<Account> layout at MultiAccountsList + 0x48: { cap: +0x48, ptr: +0x50, len: +0x58 }
 constexpr size_t ACCOUNT_STRIDE          = 0x68;
@@ -1063,7 +1066,7 @@ void* hooked_render(void* self, void* cx) {
 void* hooked_px(void* div_ptr, float left_px) {
     void* ret_addr = __builtin_return_address(0);
     void* ret = g_orig_px(div_ptr, left_px);
-    if (g_fn_div_style && ret_addr == reinterpret_cast<void*>(g_exe_base + RVA_PX_CARD_RET)) {
+    if (g_fn_div_style && ret_addr == reinterpret_cast<void*>(g_exe_base + g_rva_px_card_ret)) {
         if (left_px >= 8.0f && left_px <= 48.0f) {
             g_ui_scale = left_px / 16.0f;
             // +0x1A0 is padding.right (keep +0x1B0 padding.left at 16px!)
@@ -1093,6 +1096,77 @@ void hooked_drop(void* self) {
     g_orig_drop(self);
 }
 
+void load_hook_config(const std::wstring& exe_path) {
+    size_t slash = exe_path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return;
+    std::wstring ini_path = exe_path.substr(0, slash + 1) + L"phoenix_hooks.ini";
+    std::ifstream ifs(ini_path.c_str());
+    if (!ifs) return;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq);
+        std::string v = line.substr(eq + 1);
+        auto trim = [](std::string& s) {
+            while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+            size_t i = 0;
+            while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+            s.erase(0, i);
+        };
+        trim(k); trim(v);
+        if (v.empty()) continue;
+        uintptr_t val = std::strtoull(v.c_str(), nullptr, 0);
+        if (val == 0) continue;
+        if      (k == "rva_render")      g_rva_render      = val;
+        else if (k == "rva_px")          g_rva_px          = val;
+        else if (k == "rva_px_card_ret") g_rva_px_card_ret = val;
+        else if (k == "rva_div_style")   g_rva_div_style   = val;
+        else if (k == "rva_modal_drop")  g_rva_modal_drop  = val;
+        else if (k == "len_render" && val >= 14 && val <= 32) g_len_render = static_cast<size_t>(val);
+        else if (k == "len_px"     && val >= 14 && val <= 32) g_len_px     = static_cast<size_t>(val);
+        else if (k == "len_drop"   && val >= 14 && val <= 32) g_len_drop   = static_cast<size_t>(val);
+    }
+}
+
+bool install_hook_unchecked(uintptr_t target_addr, size_t prologue_len, void* detour, void** orig_out) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(reinterpret_cast<void*>(target_addr), &mbi, sizeof(mbi)) ||
+        mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        return false;
+    }
+    uint8_t* target = reinterpret_cast<uint8_t*>(target_addr);
+    uint8_t* tramp = reinterpret_cast<uint8_t*>(
+        VirtualAlloc(nullptr, prologue_len + 14, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!tramp) return false;
+
+    std::memcpy(tramp, target, prologue_len);
+    uint8_t* jmp_back = tramp + prologue_len;
+    jmp_back[0] = 0xFF;
+    jmp_back[1] = 0x25;
+    *reinterpret_cast<uint32_t*>(jmp_back + 2) = 0;
+    *reinterpret_cast<uint64_t*>(jmp_back + 6) = target_addr + prologue_len;
+
+    DWORD old_prot = 0;
+    if (!VirtualProtect(target, prologue_len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        VirtualFree(tramp, 0, MEM_RELEASE);
+        return false;
+    }
+    target[0] = 0xFF;
+    target[1] = 0x25;
+    *reinterpret_cast<uint32_t*>(target + 2) = 0;
+    *reinterpret_cast<uint64_t*>(target + 6) = reinterpret_cast<uint64_t>(detour);
+    for (size_t i = 14; i < prologue_len; ++i) {
+        target[i] = 0x90;
+    }
+    VirtualProtect(target, prologue_len, old_prot, &old_prot);
+    FlushInstructionCache(GetCurrentProcess(), target, prologue_len);
+
+    *orig_out = tramp;
+    return true;
+}
+
 void init_hooks() {
     wchar_t exe_path[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
@@ -1103,15 +1177,13 @@ void init_hooks() {
     HMODULE exe = GetModuleHandleW(nullptr);
     if (!exe) return;
     g_exe_base = reinterpret_cast<uintptr_t>(exe);
-    g_fn_div_style = reinterpret_cast<FnDivStyle>(g_exe_base + RVA_DIV_STYLE);
 
-    const uint8_t exp_render[] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x09, 0x00, 0x00};
-    const uint8_t exp_px[]     = {0x55, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8D, 0x6C, 0x24, 0x40, 0x0F, 0x29, 0x75, 0xF0};
-    const uint8_t exp_drop[]   = {0x55, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x6C, 0x24, 0x30, 0x48, 0xC7, 0x45, 0xF8, 0xFE, 0xFF, 0xFF, 0xFF};
+    load_hook_config(exe_w);
+    g_fn_div_style = reinterpret_cast<FnDivStyle>(g_exe_base + g_rva_div_style);
 
-    install_hook(g_exe_base + RVA_RENDER,     19, exp_render, sizeof(exp_render), reinterpret_cast<void*>(&hooked_render), reinterpret_cast<void**>(&g_orig_render));
-    install_hook(g_exe_base + RVA_PX,         14, exp_px,     sizeof(exp_px),     reinterpret_cast<void*>(&hooked_px),     reinterpret_cast<void**>(&g_orig_px));
-    install_hook(g_exe_base + RVA_MODAL_DROP, 18, exp_drop,   sizeof(exp_drop),   reinterpret_cast<void*>(&hooked_drop),   reinterpret_cast<void**>(&g_orig_drop));
+    install_hook_unchecked(g_exe_base + g_rva_render,     g_len_render, reinterpret_cast<void*>(&hooked_render), reinterpret_cast<void**>(&g_orig_render));
+    install_hook_unchecked(g_exe_base + g_rva_px,         g_len_px,     reinterpret_cast<void*>(&hooked_px),     reinterpret_cast<void**>(&g_orig_px));
+    install_hook_unchecked(g_exe_base + g_rva_modal_drop, g_len_drop,   reinterpret_cast<void*>(&hooked_drop),   reinterpret_cast<void**>(&g_orig_drop));
 }
 
 } // namespace
